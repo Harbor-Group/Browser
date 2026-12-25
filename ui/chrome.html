@@ -90,6 +90,65 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
 }
 .newtab-btn:hover{background:#313d4f;color:#fff}
 
+.tab-strip{
+  display:flex;align-items:center;gap:4px;
+  max-width:340px;min-width:0;overflow-x:auto;scrollbar-width:none;
+  -webkit-app-region:no-drag;
+}
+.tab-strip::-webkit-scrollbar{display:none}
+@media(max-width:980px){.tab-strip{display:none}}
+.tab-chip{
+  height:28px;max-width:140px;min-width:68px;
+  padding:0 6px 0 8px;
+  border-radius:8px;
+  background:rgba(39,49,63,.45);
+  border:1px solid transparent;
+  display:inline-flex;align-items:center;gap:6px;
+  color:var(--muted);font-size:12px;font-weight:500;
+  flex:0 1 auto;transition:background .12s,border-color .12s,color .12s;
+}
+.tab-chip:hover{background:rgba(49,61,79,.85);color:#e2e8f0}
+.tab-chip.active{background:#27313f;border-color:rgba(56,189,248,.42);color:#f8fafc}
+.tab-chip.sleeping{opacity:.62}
+.tab-chip-title{min-width:0;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:left}
+.tab-chip-audio{width:6px;height:6px;border-radius:50%;background:#34d399;flex:none}
+.tab-chip-close{
+  width:16px;height:16px;border-radius:4px;display:grid;place-items:center;
+  opacity:0;color:#94a3b8;flex:none;transition:opacity .1s,background .1s,color .1s;
+}
+.tab-chip:hover .tab-chip-close,.tab-chip.active .tab-chip-close{opacity:.75}
+.tab-chip-close:hover{opacity:1;background:rgba(244,63,94,.22);color:#fda4af}
+.tab-chip-close svg{width:11px;height:11px}
+
+.shelf-search-wrap{padding:8px 10px 4px;background:#1c222b;border-bottom:1px solid var(--line-soft)}
+.shelf-search{
+  width:100%;height:30px;padding:0 10px;border-radius:7px;
+  border:1px solid rgba(148,163,184,.2);background:#0f172a;color:#f1f5f9;
+  font-size:12px;outline:0;
+}
+.shelf-search:focus{border-color:rgba(56,189,248,.5)}
+.tab-card{
+  position:relative;width:100%;padding:8px 10px;border-radius:9px;
+  display:flex;align-items:center;gap:10px;
+  border:1px solid transparent;transition:background .12s,border-color .12s;cursor:pointer;
+}
+.tab-card:hover{background:rgba(255,255,255,.06)}
+.tab-card.active{background:rgba(56,189,248,.12);border-color:rgba(56,189,248,.35)}
+.tab-card.sleeping{opacity:.68}
+.tab-card-icon{
+  width:26px;height:26px;border-radius:7px;flex:none;
+  background:#27313f;border:1px solid var(--line-soft);
+  display:grid;place-items:center;font-size:11px;font-weight:700;color:#cbd5e1;
+}
+.tab-card.active .tab-card-icon{background:rgba(56,189,248,.18);border-color:rgba(56,189,248,.45);color:#7dd3fc}
+.tab-card-meta{min-width:0;flex:1}
+.tab-card-title{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:500;color:#f1f5f9}
+.tab-card-title span:first-child{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tab-card-host{font-size:11px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:1px}
+.tab-state-pill{padding:1px 6px;border-radius:999px;font-size:10px;font-weight:600;flex:none}
+.tab-state-pill.audio{background:rgba(52,211,153,.16);color:#34d399}
+.tab-state-pill.sleep{background:rgba(148,163,184,.14);color:#94a3b8}
+
 .center{flex:1;min-width:0;display:flex;justify-content:center;padding:0 4px}
 .addr-shell{
   -webkit-app-region:no-drag;
@@ -262,6 +321,8 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
     <button class="newtab-btn" id="new-tab-btn" title="New tab (Ctrl+T)" aria-label="New tab">
       <svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>
     </button>
+
+    <div class="tab-strip" id="tab-strip" role="tablist" aria-label="Open tabs"></div>
   </div>
 
   <div class="center">
@@ -319,13 +380,16 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
 </header>
 
 <!-- Left-Anchored Tabs & Spaces Shelf Popover -->
-<div class="popover shelf-pop" id="shelf-popover">
+<div class="popover shelf-pop" id="shelf-popover" style="width:340px">
   <div class="pop-head">
     <div class="space-pills">
       <button class="space-pill personal active" id="space-personal">Personal</button>
       <button class="space-pill work" id="space-work">Work</button>
     </div>
     <button class="mini-btn" id="shelf-newtab">+ New Tab</button>
+  </div>
+  <div class="shelf-search-wrap">
+    <input class="shelf-search" id="shelf-search" type="search" placeholder="Filter open tabs...">
   </div>
   <div class="pop-body" id="shelf-body"></div>
 </div>
@@ -567,28 +631,75 @@ if (!isPopover) {
   Object.values(popovers).forEach(popover => observer.observe(popover));
 }
 
+function tabHostLabel(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    return u.protocol === 'harbor:' ? u.href : (u.hostname || rawUrl);
+  } catch (_) {
+    return rawUrl || '';
+  }
+}
+
+function renderTabStrip() {
+  const strip = document.getElementById('tab-strip');
+  if (!strip) return;
+  const inSpace = (state.tabs || []).filter(t => t.space === state.space);
+  strip.innerHTML = '';
+  inSpace.forEach(t => {
+    const chip = document.createElement('div');
+    chip.className = 'tab-chip' + (t.id === state.activeId ? ' active' : '') + (t.sleeping ? ' sleeping' : '');
+    chip.setAttribute('role', 'tab');
+    chip.setAttribute('aria-selected', String(t.id === state.activeId));
+    chip.title = (t.title || t.url || 'Tab') + (t.sleeping ? ' (Sleeping)' : '');
+    chip.innerHTML = `${t.audible ? '<span class="tab-chip-audio" title="Playing audio"></span>' : ''}<span class="tab-chip-title"></span><button class="tab-chip-close" type="button" title="Close tab" aria-label="Close tab"><svg viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`;
+    chip.querySelector('.tab-chip-title').textContent = t.title || tabHostLabel(t.url) || 'New Tab';
+    chip.onclick = () => ipc.send('tab_select', { id: t.id });
+    chip.querySelector('.tab-chip-close').onclick = (e) => {
+      e.stopPropagation();
+      ipc.send('tab_close', { id: t.id });
+    };
+    strip.appendChild(chip);
+  });
+}
+
 function renderShelf() {
   document.getElementById('space-work').classList.toggle('active', state.space === 'Work');
   document.getElementById('space-personal').classList.toggle('active', state.space === 'Personal');
   const body = document.getElementById('shelf-body');
+  const searchEl = document.getElementById('shelf-search');
+  const query = (searchEl ? searchEl.value : '').trim().toLowerCase();
   body.innerHTML = '';
 
-  const inSpace = state.tabs.filter(t => t.space === state.space);
+  const inSpace = (state.tabs || []).filter(t => {
+    if (t.space !== state.space) return false;
+    if (!query) return true;
+    return (t.title || '').toLowerCase().includes(query) || (t.url || '').toLowerCase().includes(query);
+  });
   inSpace.forEach(t => {
-    const row = document.createElement('div');
-    row.className = 'pop-row' + (t.id === state.activeId ? ' active' : '');
-    row.innerHTML = `<span style="min-width:0;flex:1;cursor:pointer"><span style="display:block;font-weight:500"></span><span class="pop-sub"></span></span><button class="mini-btn tab-close" title="Close tab" aria-label="Close tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`;
-    row.querySelector('span > span:first-child').textContent = t.title;
-    row.querySelector('.pop-sub').textContent = t.url;
-    row.querySelector('span').onclick = () => { ipc.send('tab_select', { id: t.id }); setPopover(null); };
-    row.querySelector('button').onclick = (e) => { e.stopPropagation(); ipc.send('tab_close', { id: t.id }); };
-    body.appendChild(row);
+    const card = document.createElement('div');
+    card.className = 'tab-card' + (t.id === state.activeId ? ' active' : '') + (t.sleeping ? ' sleeping' : '');
+    const titleText = t.title || 'New Tab';
+    const hostText = tabHostLabel(t.url);
+    const glyph = (titleText.trim().charAt(0) || 'H').toUpperCase();
+    const badges = [
+      t.audible ? '<span class="tab-state-pill audio">Audio</span>' : '',
+      t.sleeping ? '<span class="tab-state-pill sleep">Sleeping</span>' : ''
+    ].join('');
+    card.innerHTML = `<div class="tab-card-icon" aria-hidden="true"></div><div class="tab-card-meta"><div class="tab-card-title"><span></span>${badges}</div><div class="tab-card-host"></div></div><button class="mini-btn tab-close" type="button" title="Close tab" aria-label="Close tab"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18"/></svg></button>`;
+    card.querySelector('.tab-card-icon').textContent = glyph;
+    card.querySelector('.tab-card-title span:first-child').textContent = titleText;
+    card.querySelector('.tab-card-host').textContent = hostText;
+    card.onclick = () => { ipc.send('tab_select', { id: t.id }); setPopover(null); };
+    card.querySelector('.tab-close').onclick = (e) => { e.stopPropagation(); ipc.send('tab_close', { id: t.id }); };
+    body.appendChild(card);
   });
 
   if (!inSpace.length) {
     const empty = document.createElement('div');
     empty.className = 'pop-sub';
-    empty.textContent = 'No open tabs';
+    empty.style.padding = '14px';
+    empty.style.textAlign = 'center';
+    empty.textContent = query ? 'No matching tabs' : 'No open tabs';
     body.appendChild(empty);
   }
 }
@@ -801,6 +912,8 @@ tabsBtn.addEventListener('click', () => setPopover('shelf'));
 document.getElementById('space-work').addEventListener('click', () => { state.space = 'Work'; ipc.send('switch_space', { space: 'Work' }); renderShelf(); });
 document.getElementById('space-personal').addEventListener('click', () => { state.space = 'Personal'; ipc.send('switch_space', { space: 'Personal' }); renderShelf(); });
 document.getElementById('shelf-newtab').addEventListener('click', () => { ipc.send('tab_new'); setPopover(null); });
+const shelfSearchEl = document.getElementById('shelf-search');
+if (shelfSearchEl) shelfSearchEl.addEventListener('input', () => { renderShelf(); publishPopover(); });
 document.getElementById('new-tab-btn').addEventListener('click', () => ipc.send('tab_new'));
 
 bmBtn.addEventListener('click', () => setPopover('bookmarks'));
@@ -889,6 +1002,7 @@ window.__harborUpdateChrome = function(patch) {
     }
   }
   if (state.openPopover === 'shelf') renderShelf();
+  renderTabStrip();
   if (state.openPopover === 'bookmarks') renderBookmarks();
   if (typeof patch.progress === 'number') {
     const prog = document.getElementById('progress');
