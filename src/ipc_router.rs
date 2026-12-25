@@ -52,6 +52,7 @@ pub enum PopoverKind {
     Bookmarks,
     Menu,
     Extensions,
+    Security,
 }
 
 #[derive(Debug, Clone, Serialize)]
