@@ -83,6 +83,7 @@ const icons = {
   scripts: '<path d="m7 6-5 6 5 6m10-12 5 6-5 6m-3-15-4 18"/>',
   extensions: '<path d="M14 6a2 2 0 1 0-4 0H5v5a2 2 0 1 1 0 4v5h5a2 2 0 1 1 4 0h5v-5a2 2 0 1 0 0-4V6z"/>',
   server: '<rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h1m-1 9h1"/>',
+  agents: '<rect x="5" y="7" width="14" height="11" rx="3"/><path d="M12 7V4m-3 0h6"/><circle cx="9.5" cy="12.5" r="1"/><circle cx="14.5" cy="12.5" r="1"/>',
   settings: '<path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.5" fill="var(--side)"/><circle cx="15" cy="17" r="2.5" fill="var(--side)"/>',
   move: '<path d="M3 7V5h7l2 2h9v12H3V7m4 6h9m-3-3 3 3-3 3"/>',
   copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',

@@ -42,6 +42,7 @@ pub struct HarborRuntime {
     pub extensions: Arc<Mutex<Vec<crate::extensions::InstalledExtension>>>,
     pub store: Arc<Mutex<LocalStore>>,
     pub sync: Arc<crate::sync_worker::SyncService>,
+    pub agents: Arc<crate::agent_server::AgentService>,
     pub tasks: tokio::runtime::Handle,
     pub script_reviews: Arc<Mutex<std::collections::VecDeque<crate::workspace::ScriptReview>>>,
     pub extension_reviews:
@@ -103,6 +104,14 @@ mod runtime_impl {
         command_popover: Arc<PopoverSurface>,
         menu_popover: Arc<PopoverSurface>,
         popover: Arc<Mutex<Option<ChromePopover>>>,
+        agent_evals: Arc<
+            Mutex<
+                std::collections::HashMap<
+                    String,
+                    tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>,
+                >,
+            >,
+        >,
         runtime: HarborRuntime,
     }
 
@@ -595,6 +604,7 @@ mod runtime_impl {
     const WORKSPACE_MESSAGE: &str = "harbor.workspace";
     const MEDIA_MESSAGE: &str = "harbor.media";
     const CWS_INSTALL_MESSAGE: &str = "harbor.cws_install";
+    const AGENT_RESULT_MESSAGE: &str = "harbor.agent_result";
     const CWS_BRIDGE_SCRIPT: &str = r#"(function(){
         if (window.__harborCwsInit) return;
         window.__harborCwsInit = true;
@@ -700,6 +710,173 @@ mod runtime_impl {
         }
     }
 
+    wrap_v8_handler! {
+        struct PostAgentResultMessage {
+            frame: Frame,
+        }
+
+        impl V8Handler {
+            fn execute(
+                &self, _name: Option<&CefString>, _object: Option<&mut V8Value>,
+                arguments: Option<&[Option<V8Value>]>, _retval: Option<&mut Option<V8Value>>,
+                _exception: Option<&mut CefString>,
+            ) -> i32 {
+                let Some(args) = arguments else { return 0 };
+                let (Some(id_arg), Some(json_arg)) = (
+                    args.first().and_then(|v| v.as_ref()),
+                    args.get(1).and_then(|v| v.as_ref()),
+                ) else {
+                    return 0;
+                };
+                let call_id = CefString::from(&id_arg.string_value()).to_string();
+                let payload = CefString::from(&json_arg.string_value()).to_string();
+                if let Some(mut msg) = process_message_create(Some(&CefString::from(AGENT_RESULT_MESSAGE))) {
+                    if let Some(list) = msg.argument_list() {
+                        list.set_string(0, Some(&CefString::from(call_id.as_str())));
+                        list.set_string(1, Some(&CefString::from(payload.as_str())));
+                        self.frame.send_process_message(ProcessId::BROWSER, Some(&mut msg));
+                        return 1;
+                    }
+                }
+                0
+            }
+        }
+    }
+
+    wrap_task! {
+        struct AgentUiTask {
+            shell_state: HarborShellState,
+            cmd: crate::agent_server::AgentCommand,
+            reply: Arc<Mutex<Option<tokio::sync::oneshot::Sender<Result<serde_json::Value, String>>>>>,
+        }
+
+        impl Task {
+            fn execute(&self) {
+                use crate::agent_server::AgentCommand;
+                let Some(tx) = self.reply.lock().unwrap().take() else {
+                    return;
+                };
+                match &self.cmd {
+                    AgentCommand::ListTabs { workspace } => {
+                        let tabs = self.shell_state.runtime.tabs.lock().unwrap();
+                        let list: Vec<serde_json::Value> = tabs
+                            .space_tabs(*workspace)
+                            .into_iter()
+                            .map(|t| {
+                                let accessible = t.url.starts_with("http://") || t.url.starts_with("https://");
+                                serde_json::json!({
+                                    "id": t.id,
+                                    "title": t.title,
+                                    "url": if accessible { t.url.as_str() } else { "harbor://internal" },
+                                    "active": t.id == tabs.active_tab_id,
+                                    "accessible": accessible,
+                                })
+                            })
+                            .collect();
+                        let _ = tx.send(Ok(serde_json::json!({ "tabs": list })));
+                    }
+                    AgentCommand::OpenTab { workspace, url } => {
+                        let entry = {
+                            let mut tabs = self.shell_state.runtime.tabs.lock().unwrap();
+                            if tabs.active_space != *workspace {
+                                tabs.switch_space(*workspace);
+                            }
+                            tabs.open_tab(url.clone(), url.clone())
+                        };
+                        let _ = self.shell_state.ensure_tab_view(entry.id, &entry.url);
+                        self.shell_state.sync_tab_views();
+                        self.shell_state.update_toolbar(false);
+                        let _ = tx.send(Ok(serde_json::json!({ "tab_id": entry.id, "url": entry.url })));
+                    }
+                    AgentCommand::NavigateTab { workspace, tab_id, url } => {
+                        let ok = {
+                            let tabs = self.shell_state.runtime.tabs.lock().unwrap();
+                            tabs.tab(*tab_id).is_some_and(|t| t.space == *workspace)
+                        };
+                        if !ok {
+                            let _ = tx.send(Err("Tab not found in approved workspace.".into()));
+                            return;
+                        }
+                        if let Some((cv, created)) = self.shell_state.ensure_tab_view(*tab_id, url)
+                            && !created
+                            && let Some(f) = cv.browser().and_then(|b| b.main_frame())
+                        {
+                            f.load_url(Some(&CefString::from(url.as_str())));
+                        }
+                        self.shell_state.sync_tab_views();
+                        self.shell_state.update_toolbar(false);
+                        let _ = tx.send(Ok(serde_json::json!({ "tab_id": tab_id, "url": url })));
+                    }
+                    AgentCommand::SelectTab { workspace, tab_id } => {
+                        let url = {
+                            let mut tabs = self.shell_state.runtime.tabs.lock().unwrap();
+                            if !tabs.tab(*tab_id).is_some_and(|t| t.space == *workspace) {
+                                let _ = tx.send(Err("Tab not found in approved workspace.".into()));
+                                return;
+                            }
+                            tabs.select_tab(*tab_id).map(|t| t.url.clone())
+                        };
+                        if let Some(url) = url {
+                            let _ = self.shell_state.ensure_tab_view(*tab_id, &url);
+                            self.shell_state.sync_tab_views();
+                            self.shell_state.update_toolbar(false);
+                        }
+                        let _ = tx.send(Ok(serde_json::json!({ "selected": tab_id })));
+                    }
+                    AgentCommand::CloseTab { workspace, tab_id } => {
+                        let closed = {
+                            let mut tabs = self.shell_state.runtime.tabs.lock().unwrap();
+                            if !tabs.tab(*tab_id).is_some_and(|t| t.space == *workspace) {
+                                let _ = tx.send(Err("Tab not found in approved workspace.".into()));
+                                return;
+                            }
+                            tabs.close_tab(*tab_id)
+                        };
+                        if closed {
+                            self.shell_state.close_tab_view(*tab_id);
+                            self.shell_state.sync_tab_views();
+                            self.shell_state.update_toolbar(false);
+                        }
+                        let _ = tx.send(Ok(serde_json::json!({ "closed": closed })));
+                    }
+                    AgentCommand::EvalInTab { workspace, tab_id, script } => {
+                        let url = {
+                            let tabs = self.shell_state.runtime.tabs.lock().unwrap();
+                            match tabs.tab(*tab_id) {
+                                Some(t) if t.space == *workspace => {
+                                    if !(t.url.starts_with("http://") || t.url.starts_with("https://")) {
+                                        let _ = tx.send(Err("Agents cannot inspect internal harbor:// pages.".into()));
+                                        return;
+                                    }
+                                    t.url.clone()
+                                }
+                                _ => {
+                                    let _ = tx.send(Err("Tab not found in approved workspace.".into()));
+                                    return;
+                                }
+                            }
+                        };
+                        let Some((cv, _)) = self.shell_state.ensure_tab_view(*tab_id, &url) else {
+                            let _ = tx.send(Err("Tab view is unavailable.".into()));
+                            return;
+                        };
+                        let Some(frame) = cv.browser().and_then(|b| b.main_frame()) else {
+                            let _ = tx.send(Err("Tab main frame is not ready yet.".into()));
+                            return;
+                        };
+                        let call_id = uuid::Uuid::new_v4().to_string();
+                        self.shell_state.agent_evals.lock().unwrap().insert(call_id.clone(), tx);
+                        let call_json = serde_json::to_string(&call_id).unwrap_or_default();
+                        let js = format!(
+                            "(async function(){{try{{const r=await (async function(){{{script}}})();window.__harborAgentResult?.({call_json},JSON.stringify({{ok:true,result:r??null}}));}}catch(e){{window.__harborAgentResult?.({call_json},JSON.stringify({{ok:false,error:String(e&&e.message||e)}}));}}}})();"
+                        );
+                        frame.execute_java_script(Some(&CefString::from(js.as_str())), Some(&CefString::from(url.as_str())), 0);
+                    }
+                }
+            }
+        }
+    }
+
     wrap_task! {
         struct SleepCheckTask {
             shell_state: HarborShellState,
@@ -733,6 +910,7 @@ mod runtime_impl {
                     | "logins"
                     | "adblock"
                     | "settings"
+                    | "agents"
             ))
         .then_some(host)
     }
@@ -816,6 +994,14 @@ mod runtime_impl {
                                 global.set_value_bykey(Some(&cws_name), Some(&mut function), attribute);
                             }
                         }
+                    }
+                    let agent_name = CefString::from("__harborAgentResult");
+                    let mut agent_handler = PostAgentResultMessage::new(frame.clone());
+                    if let (Some(global), Some(mut function)) = (
+                        context.global(), v8_value_create_function(Some(&agent_name), Some(&mut agent_handler)),
+                    ) {
+                        let attribute = sys::cef_v8_propertyattribute_t::V8_PROPERTY_ATTRIBUTE_READONLY.into();
+                        global.set_value_bykey(Some(&agent_name), Some(&mut function), attribute);
                     }
                     let name = CefString::from("__harborPostMedia");
                     let mut handler = PostMediaMessage::new(frame.clone());
@@ -1519,6 +1705,30 @@ mod runtime_impl {
                 let (Some(browser), Some(frame), Some(message)) = (browser, frame, message)
                     else { return 0 };
                 let msg_name = CefString::from(&message.name()).to_string();
+                if self.is_content && source_process == ProcessId::RENDERER && frame.is_main() != 0 && msg_name == AGENT_RESULT_MESSAGE {
+                    if let Some(args) = message.argument_list() {
+                        let call_id = CefString::from(&args.string(0)).to_string();
+                        let raw = CefString::from(&args.string(1)).to_string();
+                        if let Some(tx) = self.shell_state.agent_evals.lock().unwrap().remove(&call_id) {
+                            let parsed = serde_json::from_str::<serde_json::Value>(&raw)
+                                .map_err(|e| format!("Invalid agent eval JSON: {e}"))
+                                .and_then(|val| {
+                                    if val.get("ok").and_then(|v| v.as_bool()) == Some(true) {
+                                        Ok(val.get("result").cloned().unwrap_or(serde_json::Value::Null))
+                                    } else {
+                                        Err(val
+                                            .get("error")
+                                            .and_then(|v| v.as_str())
+                                            .unwrap_or("Script evaluation failed")
+                                            .to_string())
+                                    }
+                                });
+                            let _ = tx.send(parsed);
+                        }
+                        return 1;
+                    }
+                    return 0;
+                }
                 if self.is_content && source_process == ProcessId::RENDERER && frame.is_main() != 0 && msg_name == CWS_INSTALL_MESSAGE {
                     if let Some(args) = message.argument_list() {
                         let ext_id = CefString::from(&args.string(0)).to_string();
@@ -1843,8 +2053,24 @@ mod runtime_impl {
                     command_popover: Arc::new(PopoverSurface::new()),
                     menu_popover: Arc::new(PopoverSurface::new()),
                     popover: Arc::new(Mutex::new(None)),
+                    agent_evals: Arc::new(Mutex::new(std::collections::HashMap::new())),
                     runtime: self.runtime.clone(),
                 };
+
+                let agent_shell = shell_state.clone();
+                self.runtime.agents.set_dispatcher(Arc::new(move |cmd, tx| {
+                    let mut task = AgentUiTask::new(
+                        agent_shell.clone(),
+                        cmd,
+                        Arc::new(Mutex::new(Some(tx))),
+                    );
+                    let _ = post_task(ThreadId::UI, Some(&mut task));
+                }));
+                let toolbar_shell = shell_state.clone();
+                self.runtime.agents.set_state_listener(Arc::new(move || {
+                    let mut task = RefreshToolbar::new(toolbar_shell.clone());
+                    let _ = post_task(ThreadId::UI, Some(&mut task));
+                }));
 
                 let mut factory = HarborSchemeHandlerFactory::new(self.runtime.clone(), shell_state.clone());
                 register_scheme_handler_factory(

@@ -1,4 +1,5 @@
 mod adblock_engine;
+mod agent_server;
 mod autofill;
 mod cef_shell;
 mod extensions;
@@ -136,6 +137,10 @@ async fn run_browser_app(sandbox_info: *mut u8) -> Result<(), Box<dyn std::error
     }
 
     let sync = Arc::new(SyncService::new());
+    let agents = Arc::new(agent_server::AgentService::new(
+        store.clone(),
+        tokio::runtime::Handle::current(),
+    ));
     let runtime = HarborRuntime {
         tabs,
         adblock,
@@ -143,6 +148,7 @@ async fn run_browser_app(sandbox_info: *mut u8) -> Result<(), Box<dyn std::error
         extensions,
         store,
         sync: sync.clone(),
+        agents,
         tasks: tokio::runtime::Handle::current(),
         script_reviews: Arc::new(Mutex::new(std::collections::VecDeque::new())),
         extension_reviews: Arc::new(Mutex::new(std::collections::VecDeque::new())),

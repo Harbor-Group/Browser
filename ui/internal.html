@@ -22,7 +22,7 @@
 const navigation = [
   [['home', 'Home', 'home'], ['bookmarks', 'Bookmarks', 'bookmarks'], ['history', 'History', 'history'], ['logins', 'Logins', 'logins']],
   [['adblock', 'Adblocker', 'shield'], ['scripts', 'User Scripts', 'scripts'], ['extensions', 'Extensions', 'extensions']],
-  [['server', 'Home Server', 'server'], ['settings', 'Settings', 'settings']]
+  [['server', 'Home Server', 'server'], ['agents', 'Agents', 'agents'], ['settings', 'Settings', 'settings']]
 ];
 document.getElementById('workspace-brand').insertAdjacentHTML('afterbegin', icon('brand'));
 document.getElementById('workspace-nav').innerHTML = navigation.map(group =>
@@ -58,6 +58,7 @@ function render() {
   if (route === 'adblock') { renderAdblockDashboard(view); return; }
   if (route === 'scripts') { renderScriptsDashboard(view, signal); return; }
   if (route === 'extensions') { renderExtensionsDashboard(view, signal); return; }
+  if (route === 'agents') { renderAgentsDashboard(view, signal); return; }
   renderSettingsDashboard(view);
 }
 

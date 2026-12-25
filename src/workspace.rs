@@ -123,6 +123,22 @@ pub enum WorkspaceCommand {
     RemoveExtension {
         id: String,
     },
+    ConfigureAgents {
+        enabled: bool,
+        port: u16,
+    },
+    ApproveAgent {
+        id: Uuid,
+        scopes: Vec<crate::agent_server::AgentScope>,
+        workspace: crate::tab_manager::SpaceKind,
+    },
+    DenyAgent {
+        id: Uuid,
+    },
+    RevokeAgent {
+        id: Uuid,
+    },
+    RevokeAllAgents,
 }
 
 fn default_true() -> bool {
@@ -947,6 +963,31 @@ pub async fn handle(
             runtime.sync.changed();
             runtime.filters_changed.notify_one();
             Ok(Value::Null)
+        }
+        WorkspaceCommand::State if route == "agents" => Ok(runtime.agents.state_snapshot()),
+        WorkspaceCommand::ConfigureAgents { enabled, port } if route == "agents" => {
+            runtime.agents.configure(enabled, port)?;
+            Ok(runtime.agents.state_snapshot())
+        }
+        WorkspaceCommand::ApproveAgent {
+            id,
+            scopes,
+            workspace,
+        } if route == "agents" => {
+            runtime.agents.approve_request(id, scopes, workspace)?;
+            Ok(runtime.agents.state_snapshot())
+        }
+        WorkspaceCommand::DenyAgent { id } if route == "agents" => {
+            runtime.agents.deny_request(id)?;
+            Ok(runtime.agents.state_snapshot())
+        }
+        WorkspaceCommand::RevokeAgent { id } if route == "agents" => {
+            runtime.agents.revoke_session(id)?;
+            Ok(runtime.agents.state_snapshot())
+        }
+        WorkspaceCommand::RevokeAllAgents if route == "agents" => {
+            runtime.agents.revoke_all()?;
+            Ok(runtime.agents.state_snapshot())
         }
         _ => Err("This action is unavailable on the current page.".into()),
     }

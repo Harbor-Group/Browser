@@ -41,6 +41,7 @@ pub enum IpcCommand {
     WinMinimize,
     WinMaximize,
     WinClose,
+    RevokeAllAgents,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -94,6 +95,12 @@ pub struct ChromeStateSnapshot {
     #[serde(rename = "canGoForward")]
     pub can_go_forward: bool,
     pub extensions: Vec<ExtensionAction>,
+    #[serde(rename = "agentEnabled")]
+    pub agent_enabled: bool,
+    #[serde(rename = "pendingAgents")]
+    pub pending_agents: usize,
+    #[serde(rename = "activeAgents")]
+    pub active_agents: usize,
 }
 
 /// Side-effect instructions returned to the CEF host layer after executing an IPC command.
@@ -190,6 +197,7 @@ pub fn build_chrome_snapshot(runtime: &HarborRuntime) -> ChromeStateSnapshot {
             })
         })
         .collect();
+    let (agent_enabled, pending_agents, active_agents) = runtime.agents.counts();
     ChromeStateSnapshot {
         space: space.as_str().to_string(),
         tab_count,
@@ -208,6 +216,9 @@ pub fn build_chrome_snapshot(runtime: &HarborRuntime) -> ChromeStateSnapshot {
         can_go_back: active.map(|t| t.can_go_back).unwrap_or(false),
         can_go_forward: active.map(|t| t.can_go_forward).unwrap_or(false),
         extensions,
+        agent_enabled,
+        pending_agents,
+        active_agents,
     }
 }
 
@@ -424,6 +435,9 @@ pub fn dispatch_ipc(runtime: &HarborRuntime, raw_json: &str) -> IpcResult {
         IpcCommand::WinMinimize => host_action = HostAction::WindowMinimize,
         IpcCommand::WinMaximize => host_action = HostAction::WindowMaximize,
         IpcCommand::WinClose => host_action = HostAction::WindowClose,
+        IpcCommand::RevokeAllAgents => {
+            let _ = runtime.agents.revoke_all();
+        }
     }
 
     IpcResult {

@@ -64,6 +64,7 @@ impl SchemeResponse {
                 include_str!("../ui/pages/extensions.js"),
                 include_str!("../ui/pages/server.js"),
                 include_str!("../ui/pages/settings.js"),
+                include_str!("../ui/pages/agents.js"),
             ]
             .join("\n");
             self.body
@@ -93,10 +94,12 @@ pub fn resolve_harbor_url(url: &str) -> Option<SchemeResponse> {
             body: EMPTY_HTML,
         }),
         "home" | "bookmarks" | "history" | "logins" | "adblock" | "scripts" | "extensions"
-        | "vault" | "server" | "settings" | "setup" | "install-script" => Some(SchemeResponse {
-            mime_type: "text/html",
-            body: INTERNAL_HTML,
-        }),
+        | "vault" | "server" | "settings" | "agents" | "setup" | "install-script" => {
+            Some(SchemeResponse {
+                mime_type: "text/html",
+                body: INTERNAL_HTML,
+            })
+        }
         _ => Some(SchemeResponse {
             mime_type: "text/html",
             body: INTERNAL_HTML,
