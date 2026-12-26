@@ -158,16 +158,44 @@ if ($DevSign -and -not $SignThumbprint) {
 if ($SignThumbprint) {
     $SignTool = Find-SignTool
     if (-not $SignTool) { throw "signtool.exe not found. Install Windows 10/11 SDK." }
-    foreach ($TargetName in @("harbor.exe", "harbor.dll")) {
-        $TargetPath = Join-Path $OutputDir $TargetName
-        if (-not (Test-Path -LiteralPath $TargetPath)) { continue }
-        Write-Host "Signing $TargetName ($SignThumbprint)..." -ForegroundColor Cyan
+    # CEF bootstrap.exe requires harbor.exe, harbor.dll, chrome_elf.dll, and libcef.dll to share the same signer.
+    $Targets = Get-ChildItem -LiteralPath $OutputDir -File | Where-Object { $_.Extension -in @(".exe", ".dll") }
+    foreach ($Target in $Targets) {
+        $TargetPath = $Target.FullName
+        Write-Host "Signing $($Target.Name) ($SignThumbprint)..." -ForegroundColor Cyan
         & $SignTool sign /sha1 $SignThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $TargetPath | Out-Null
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "Timestamp server failed for $TargetName; signing without timestamp for local dev."
+            Write-Warning "Timestamp server failed for $($Target.Name); signing without timestamp for local dev."
             & $SignTool sign /sha1 $SignThumbprint /fd SHA256 $TargetPath | Out-Null
-            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $TargetName with exit code $LASTEXITCODE" }
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $($Target.Name) with exit code $LASTEXITCODE" }
         }
+    }
+
+    if ($CefRuntime) {
+        $ArchiveJsonPath = Join-Path $CefRuntime "archive.json"
+        $CefVer = "156.0.31"
+        if (Test-Path -LiteralPath $ArchiveJsonPath) {
+            $ArchiveMeta = Get-Content -LiteralPath $ArchiveJsonPath -Raw | ConvertFrom-Json
+            if ($ArchiveMeta.name -match '^cef_binary_([^+]+)\+') {
+                $CefVer = $Matches[1]
+            }
+        }
+        $Hashes = @{}
+        Get-ChildItem -LiteralPath $CefRuntime -File | Where-Object {
+            $_.Extension -in @(".dll", ".bin", ".pak", ".dat") -or $_.Name -eq "vk_swiftshader_icd.json"
+        } | ForEach-Object {
+            $OutFile = Join-Path $OutputDir $_.Name
+            if (Test-Path -LiteralPath $OutFile) {
+                $Hashes[$_.Name] = (Get-FileHash -LiteralPath $OutFile -Algorithm SHA256).Hash.ToLowerInvariant()
+            }
+        }
+        $Manifest = @{
+            cef_version = $CefVer
+            files = $Hashes
+            expected_signer_thumbprint = $SignThumbprint
+        } | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText((Join-Path $OutputDir "cef_integrity.json"), $Manifest, (New-Object Text.UTF8Encoding($false)))
+        Write-Host "Updated cef_integrity.json with signed file hashes." -ForegroundColor Cyan
     }
 }
 
