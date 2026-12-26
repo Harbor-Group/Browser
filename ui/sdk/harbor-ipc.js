@@ -23,7 +23,7 @@ function callWorkspace(type, payload) {
     }, 90000);
     workspaceRequests.set(id, { resolve, reject, timer });
     try {
-      window.__harborPostWorkspace(JSON.stringify({ id, command: { type, payload } }));
+      window.__harborPostWorkspace(JSON.stringify({ id, route: currentRoute(), command: { type, payload } }));
     } catch (error) {
       clearTimeout(timer);
       workspaceRequests.delete(id);
@@ -36,16 +36,29 @@ const escapeText = value => String(value).replace(/[&<>"]/g, character => ({
   '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'
 })[character]);
 
+let activeRoute = location.protocol === 'harbor:'
+  ? (location.hostname || 'home')
+  : ((location.hash || '#home').slice(1) || 'home');
+
 function currentRoute() {
-  if (location.protocol === 'harbor:') return location.hostname || 'home';
-  return (location.hash || '#home').slice(1);
+  return activeRoute;
 }
 
 function setRoute(route) {
-  if (location.protocol === 'harbor:') {
-    location.href = 'harbor://' + route;
-  } else {
+  if (!route) return;
+  if (location.protocol !== 'harbor:') {
     location.hash = route;
+    return;
+  }
+  // Keep install-script isolated on its own document URL.
+  if (route === 'install-script' || activeRoute === 'install-script') {
+    location.href = 'harbor://' + route;
+    return;
+  }
+  if (activeRoute === route) return;
+  activeRoute = route;
+  if (typeof window.__harborRenderRoute === 'function') {
+    window.__harborRenderRoute();
   }
 }
 

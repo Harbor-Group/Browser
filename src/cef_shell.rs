@@ -918,6 +918,8 @@ mod runtime_impl {
     #[derive(serde::Deserialize)]
     struct WorkspaceMessage {
         id: uuid::Uuid,
+        #[serde(default)]
+        route: Option<String>,
         command: serde_json::Value,
     }
 
@@ -1756,13 +1758,35 @@ mod runtime_impl {
                 }
                 let page_url = CefString::from(&frame.url()).to_string();
                 let Some(page) = reqwest::Url::parse(&page_url).ok() else { return 0 };
-                let Some(route) = workspace_route(&page).map(str::to_owned) else { return 0 };
+                let Some(frame_route) = workspace_route(&page).map(str::to_owned) else { return 0 };
                 let Some(args) = message.argument_list() else { return 0 };
                 let raw = zeroize::Zeroizing::new(CefString::from(&args.string(0)).to_string());
                 if raw.len() > 2 * 1024 * 1024 {
                     return 0;
                 }
                 let Ok(request) = serde_json::from_str::<WorkspaceMessage>(&raw) else { return 0 };
+                let route = match request.route.as_deref() {
+                    Some(requested)
+                        if frame_route != "install-script"
+                            && matches!(
+                                requested,
+                                "home"
+                                    | "bookmarks"
+                                    | "history"
+                                    | "server"
+                                    | "vault"
+                                    | "scripts"
+                                    | "extensions"
+                                    | "logins"
+                                    | "adblock"
+                                    | "settings"
+                                    | "agents"
+                            ) =>
+                    {
+                        requested.to_owned()
+                    }
+                    _ => frame_route,
+                };
                 let shell_state = self.shell_state.clone();
                 let frame = frame.clone();
                 self.runtime.tasks.spawn(async move {

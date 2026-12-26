@@ -20,13 +20,19 @@
 'use strict';
 
 const navigation = [
-  [['home', 'Home', 'home'], ['bookmarks', 'Bookmarks', 'bookmarks'], ['history', 'History', 'history'], ['logins', 'Logins', 'logins']],
-  [['adblock', 'Adblocker', 'shield'], ['scripts', 'User Scripts', 'scripts'], ['extensions', 'Extensions', 'extensions']],
-  [['server', 'Home Server', 'server'], ['agents', 'Agents', 'agents'], ['settings', 'Settings', 'settings']]
+  { label: 'Browse', items: [['home', 'Home', 'home'], ['bookmarks', 'Bookmarks', 'bookmarks'], ['history', 'History', 'history'], ['logins', 'Logins', 'logins']] },
+  { label: 'Protect & Extend', items: [['adblock', 'Adblocker', 'shield'], ['scripts', 'User Scripts', 'scripts'], ['extensions', 'Extensions', 'extensions']] },
+  { label: 'System', items: [['server', 'Home Server', 'server'], ['agents', 'Agents', 'agents'], ['settings', 'Settings', 'settings']] }
 ];
+const routeTitles = {
+  home: 'Home', bookmarks: 'Bookmarks', history: 'History', logins: 'Logins',
+  adblock: 'Adblocker', scripts: 'User Scripts', extensions: 'Extensions',
+  server: 'Home Server', vault: 'Vault', setup: 'Setup',
+  agents: 'Agents', settings: 'Settings', 'install-script': 'Install Script'
+};
 document.getElementById('workspace-brand').insertAdjacentHTML('afterbegin', icon('brand'));
 document.getElementById('workspace-nav').innerHTML = navigation.map(group =>
-  `<div class="side-group">${group.map(([route, label, glyph]) =>
+  `<div class="side-group"><span class="side-group-label">${group.label}</span>${group.items.map(([route, label, glyph]) =>
     `<button type="button" class="sidebtn" data-route="${route}">${icon(glyph)}<span>${label}</span></button>`
   ).join('')}</div>`
 ).join('');
@@ -42,12 +48,14 @@ function render() {
   const { signal } = currentView;
   const route = currentRoute();
   document.documentElement.dataset.page = route;
+  document.title = (routeTitles[route] || 'Harbor') + ' — Harbor';
   const section = ({ vault: 'server', 'install-script': 'scripts' })[route] || route;
   document.querySelectorAll('[data-route]').forEach(button => {
     if (button.dataset.route === section) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
   });
   const view = document.getElementById('view');
+  view.scrollTop = 0;
 
   if (['setup', 'server', 'vault'].includes(route)) { renderServer(view, route === 'setup'); return; }
   if (route === 'install-script') { renderScriptReview(view, signal); return; }
@@ -62,7 +70,13 @@ function render() {
   renderSettingsDashboard(view);
 }
 
-window.addEventListener('hashchange', render);
+window.__harborRenderRoute = render;
+window.addEventListener('hashchange', () => {
+  if (location.protocol !== 'harbor:') {
+    activeRoute = (location.hash || '#home').slice(1) || 'home';
+  }
+  render();
+});
 window.addEventListener('pagehide', () => currentView?.abort());
 window.addEventListener('pageshow', event => { if (event.persisted && currentRoute() !== 'install-script') render(); });
 render();
