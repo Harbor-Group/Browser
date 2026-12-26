@@ -262,6 +262,11 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
   color:#cbd5e1;text-align:left;
 }
 .menu-link:hover{background:var(--hover);color:#fff}
+.menu-divider{height:1px;background:var(--line-soft);margin:4px 0}
+.menu-link.exit{color:#fca5a5}
+.menu-link.exit:hover{background:rgba(244,63,94,.16);color:#fecdd3}
+.menu-agent-badge{display:inline-flex;align-items:center;gap:6px}
+.menu-agent-dot{width:7px;height:7px;border-radius:50%;background:#64748b;flex:none}
 /* The toolbar measures each popup. The CEF overlay paints the same panel
    inside its own window bounds, leaving the website viewport at 48px. */
 :root:not(.overlay) :is(.popover, .cmd-dropdown){visibility:hidden;pointer-events:none}
@@ -333,10 +338,6 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
   </div>
 
   <div class="cluster">
-    <button class="tabs-pill" id="agent-btn" title="Local Agent Access" hidden style="gap:5px">
-      <span id="agent-dot" style="width:7px;height:7px;border-radius:50%;background:#34d399"></span>
-      <span id="agent-label">Agent</span>
-    </button>
     <button class="iconbtn" id="extensions-btn" title="Extensions" aria-label="Extensions">
       <svg viewBox="0 0 24 24"><path d="M14 6a2 2 0 1 0-4 0H5v5a2 2 0 1 1 0 4v5h5a2 2 0 1 1 4 0h5v-5a2 2 0 1 0 0-4V6z"/></svg>
     </button>
@@ -486,10 +487,15 @@ svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.9;stroke
         <span>Home Server &amp; Devices</span><span class="pop-sub">›</span>
       </button>
       <button class="menu-link" data-route="harbor://agents">
-        <span>Local Agent Access</span><span class="pop-sub">API / MCP</span>
+        <span>Local Agent Access</span>
+        <span class="pop-sub menu-agent-badge"><span class="menu-agent-dot" id="menu-agent-dot"></span><span id="menu-agent-label">API / MCP</span></span>
       </button>
       <button class="menu-link" data-route="harbor://settings">
         <span>Settings</span><span class="pop-sub">›</span>
+      </button>
+      <div class="menu-divider"></div>
+      <button class="menu-link exit" data-win="close">
+        <span>Exit</span><span class="pop-sub">Alt+F4</span>
       </button>
     </div>
   </div>
@@ -952,7 +958,6 @@ document.getElementById('new-tab-btn').addEventListener('click', () => ipc.send(
 bmBtn.addEventListener('click', () => setPopover('bookmarks'));
 extBtn.addEventListener('click', () => setPopover('extensions'));
 document.getElementById('bm-save-current').addEventListener('click', () => { ipc.send('bookmark_toggle'); setPopover(null); });
-document.getElementById('agent-btn').addEventListener('click', () => ipc.send('navigate', { input: 'harbor://agents' }));
 securityBtn.addEventListener('click', (e) => { e.stopPropagation(); setPopover('security'); });
 document.getElementById('sec-shield-btn').addEventListener('click', () => {
   state.shieldOn = !state.shieldOn;
@@ -1032,24 +1037,21 @@ window.__harborUpdateChrome = function(patch) {
   document.querySelector('[data-nav="home"]').hidden = !state.showHomeButton;
   document.querySelector('[data-ipc="toggle_split"]').setAttribute('aria-pressed', String(Boolean(state.split)));
   document.getElementById('split-label').textContent = state.split ? 'Close Split View' : 'Split View';
-  const agentBtn = document.getElementById('agent-btn');
-  const agentDot = document.getElementById('agent-dot');
-  const agentLabel = document.getElementById('agent-label');
-  const showAgent = Boolean(state.agentEnabled || state.pendingAgents || state.activeAgents);
-  agentBtn.hidden = !showAgent;
-  if (showAgent) {
+  const agentDot = document.getElementById('menu-agent-dot');
+  const agentLabel = document.getElementById('menu-agent-label');
+  if (agentDot && agentLabel) {
     if (state.pendingAgents > 0) {
       agentDot.style.background = '#f59e0b';
       agentLabel.textContent = `${state.pendingAgents} Pending`;
-      agentBtn.title = 'Pending local agent access request — click to review';
     } else if (state.activeAgents > 0) {
       agentDot.style.background = '#34d399';
-      agentLabel.textContent = `${state.activeAgents} Agent${state.activeAgents === 1 ? '' : 's'}`;
-      agentBtn.title = 'Local agent access active — click to manage or revoke';
+      agentLabel.textContent = `${state.activeAgents} Active`;
+    } else if (state.agentEnabled) {
+      agentDot.style.background = '#38bdf8';
+      agentLabel.textContent = 'On';
     } else {
       agentDot.style.background = '#64748b';
-      agentLabel.textContent = 'Agents On';
-      agentBtn.title = 'Local agent server listening — click to manage';
+      agentLabel.textContent = 'API / MCP';
     }
   }
   if (state.openPopover === 'shelf') renderShelf();
