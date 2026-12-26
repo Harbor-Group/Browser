@@ -1,5 +1,7 @@
 param(
     [string]$OutputDir = "",
+    [string]$SignThumbprint = "",
+    [switch]$DevSign,
     [switch]$CopyCefRuntime
 )
 
@@ -87,10 +89,6 @@ $BootstrapExe = if ($CefRuntime) { Join-Path $CefRuntime "bootstrap.exe" } else 
 if ($BootstrapExe -and (Test-Path -LiteralPath $BootstrapExe)) {
     $OutExe = Join-Path $OutputDir "harbor.exe"
     Copy-Item -LiteralPath $BootstrapExe -Destination $OutExe -Force
-    $IconScript = Join-Path $ParentRoot "scripts\set-launcher-icon.ps1"
-    if ((Test-Path -LiteralPath $IconScript) -and (Test-Path -LiteralPath $HarborIco)) {
-        & $IconScript -ExePath $OutExe -IconPath $HarborIco
-    }
 } elseif (Test-Path -LiteralPath $HarborLauncherExe) {
     Copy-Item -LiteralPath $HarborLauncherExe -Destination $OutputDir -Force
 } else {
@@ -104,6 +102,73 @@ if ($NeedsCefCopy -and $CefRuntime) {
         $_.Extension -in @(".dll", ".bin", ".json", ".pak", ".dat") -or $_.Name -eq "CREDITS.html"
     } | Copy-Item -Destination $OutputDir -Force
     Copy-Item -LiteralPath (Join-Path $CefRuntime "locales") -Destination $OutputDir -Recurse -Force
+}
+
+function Find-SignTool {
+    $Cmd = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($Cmd) { return $Cmd.Source }
+    $KitsBin = "C:\Program Files (x86)\Windows Kits\10\bin"
+    if (Test-Path -LiteralPath $KitsBin) {
+        $Found = Get-ChildItem -LiteralPath $KitsBin -Filter signtool.exe -Recurse -ErrorAction SilentlyContinue |
+            Where-Object { $_.FullName -like "*\x64\*" } |
+            Sort-Object FullName |
+            Select-Object -Last 1
+        if ($Found) { return $Found.FullName }
+    }
+    return $null
+}
+
+function Ensure-StoreTrusted([System.Security.Cryptography.X509Certificates.X509Certificate2]$Cert, [string]$StoreName) {
+    $Store = New-Object System.Security.Cryptography.X509Certificates.X509Store($StoreName, "CurrentUser")
+    $Store.Open("ReadWrite")
+    try {
+        $Existing = $Store.Certificates.Find("FindByThumbprint", $Cert.Thumbprint, $false)
+        if ($Existing.Count -eq 0) {
+            $Store.Add($Cert)
+        }
+    } finally {
+        $Store.Close()
+    }
+}
+
+function Ensure-DevCodeSignCert {
+    $Now = Get-Date
+    $Cert = Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert -ErrorAction SilentlyContinue |
+        Where-Object { $_.Subject -eq "CN=Harbor Browser Development" -and $_.NotAfter -gt $Now.AddDays(7) } |
+        Sort-Object NotAfter -Descending |
+        Select-Object -First 1
+    if (-not $Cert) {
+        Write-Host "Creating local dev code-signing cert (CN=Harbor Browser Development)..." -ForegroundColor Cyan
+        $Cert = New-SelfSignedCertificate `
+            -Type CodeSigningCert `
+            -Subject "CN=Harbor Browser Development" `
+            -FriendlyName "Harbor Browser Development" `
+            -CertStoreLocation "Cert:\CurrentUser\My" `
+            -NotAfter $Now.AddYears(3)
+    }
+    Ensure-StoreTrusted $Cert "Root"
+    Ensure-StoreTrusted $Cert "TrustedPublisher"
+    return $Cert.Thumbprint
+}
+
+if ($DevSign -and -not $SignThumbprint) {
+    $SignThumbprint = Ensure-DevCodeSignCert
+}
+
+if ($SignThumbprint) {
+    $SignTool = Find-SignTool
+    if (-not $SignTool) { throw "signtool.exe not found. Install Windows 10/11 SDK." }
+    foreach ($TargetName in @("harbor.exe", "harbor.dll")) {
+        $TargetPath = Join-Path $OutputDir $TargetName
+        if (-not (Test-Path -LiteralPath $TargetPath)) { continue }
+        Write-Host "Signing $TargetName ($SignThumbprint)..." -ForegroundColor Cyan
+        & $SignTool sign /sha1 $SignThumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $TargetPath | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            Write-Warning "Timestamp server failed for $TargetName; signing without timestamp for local dev."
+            & $SignTool sign /sha1 $SignThumbprint /fd SHA256 $TargetPath | Out-Null
+            if ($LASTEXITCODE -ne 0) { throw "signtool failed for $TargetName with exit code $LASTEXITCODE" }
+        }
+    }
 }
 
 Write-Host "Built Harbor Windows bundle to: $OutputDir" -ForegroundColor Green
